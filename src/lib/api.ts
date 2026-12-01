@@ -35,7 +35,11 @@ async function myId(): Promise<string> {
 export async function fetchProfile(userId: string): Promise<Profile | null> {
   const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
   if (error) throw new Error(error.message);
-  return data as Profile | null;
+  if (data) return data as Profile;
+  // Account created before the database was set up: create the missing profile.
+  const repaired = await supabase.rpc('ensure_profile');
+  if (repaired.error) throw new Error(repaired.error.message);
+  return repaired.data as Profile | null;
 }
 
 export async function updateProfile(patch: Partial<Omit<Profile, 'id'>>): Promise<void> {
