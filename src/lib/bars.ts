@@ -1,5 +1,5 @@
-// Bar search on real OpenStreetMap data (Overpass API) and place search (Nominatim).
-// Both are free and need no API key. Sample data is only used when the data source
+// Bar search on real OpenStreetMap data (Overpass API + Nominatim name search) and place search (Nominatim).
+// All free and without API key. Sample data is only used when the data source
 // cannot be reached and is always marked as such in the UI.
 import { Platform } from 'react-native';
 import type { BarCandidate } from './types';
@@ -49,60 +49,150 @@ async function fetchWithTimeout(input: string, init: RequestInit, ms: number): P
   }
 }
 
-/** Shisha / hookah bars from OpenStreetMap around a point. Throws if no endpoint is reachable. */
-export async function searchOsmBars(origin: Origin, radiusKm: number): Promise<BarCandidate[]> {
-  const r = Math.round(radiusKm * 1000);
-  const around = `(around:${r},${origin.lat},${origin.lng})`;
-  const query = `[out:json][timeout:25];
+// Names that mark a shisha place even without dedicated tags (e.g. "Narjil Lounge", "Diwan Shisha").
+const NAME_PATTERN = 'shisha|hookah|narg|narj|argile|wasserpfeife|huka';
+
+function overpassQuery(origin: Origin, radiusKm: number): string {
+  const around = `(around:${Math.round(radiusKm * 1000)},${origin.lat},${origin.lng})`;
+  // Fetch the (indexed) venue types first and filter that small set – a name regex over all
+  // objects in the area is too slow for the public servers and times out under load.
+  return `[out:json][timeout:20];
+nwr["amenity"~"^(bar|pub|cafe|restaurant|nightclub|hookah_lounge|fast_food)$"]${around}->.venues;
 (
-  nwr["amenity"="hookah_lounge"]${around};
-  nwr["shisha"~"^(yes|only)$"]${around};
-  nwr["smoking"="hookah"]${around};
-  nwr["name"~"shisha|hookah|nargile|narghile",i]["amenity"~"^(bar|pub|cafe|restaurant|nightclub|lounge)$"]${around};
+  nwr.venues["amenity"="hookah_lounge"];
+  nwr.venues["shisha"~"^(yes|only)$"];
+  nwr.venues["smoking"="hookah"];
+  nwr.venues["name"~"${NAME_PATTERN}",i];
 );
 out center tags 100;`;
+}
 
-  let lastError: unknown = null;
-  for (const endpoint of OVERPASS_ENDPOINTS) {
-    try {
-      const response = await fetchWithTimeout(
-        endpoint,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...IDENTIFY },
-          body: `data=${encodeURIComponent(query)}`,
-        },
-        20000,
+function toCandidate(
+  origin: Origin,
+  externalId: string,
+  name: string,
+  lat: number,
+  lng: number,
+  details: Partial<Pick<BarCandidate, 'address' | 'opening_hours' | 'website' | 'phone'>>,
+): BarCandidate {
+  return {
+    key: externalId,
+    external_id: externalId,
+    name,
+    address: details.address ?? null,
+    lat,
+    lng,
+    opening_hours: details.opening_hours ?? null,
+    website: details.website ?? null,
+    phone: details.phone ?? null,
+    source: 'osm',
+    distanceKm: distanceKm(origin, { lat, lng }),
+  };
+}
+
+async function queryOverpassEndpoint(endpoint: string, query: string, origin: Origin): Promise<BarCandidate[]> {
+  const response = await fetchWithTimeout(
+    endpoint,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...IDENTIFY },
+      body: `data=${encodeURIComponent(query)}`,
+    },
+    10000,
+  );
+  if (!response.ok) throw new Error(`Overpass ${response.status}`);
+  const data = (await response.json()) as { elements: OverpassElement[]; remark?: string };
+  // An overloaded server answers 200 with a "runtime error" remark and no results.
+  if (data.remark?.includes('error')) throw new Error(data.remark);
+  const bars: BarCandidate[] = [];
+  for (const el of data.elements) {
+    const lat = el.lat ?? el.center?.lat;
+    const lng = el.lon ?? el.center?.lon;
+    const tags = el.tags ?? {};
+    if (lat == null || lng == null || !tags.name) continue;
+    bars.push(
+      toCandidate(origin, `osm:${el.type}/${el.id}`, tags.name, lat, lng, {
+        address: addressFromTags(tags),
+        opening_hours: tags.opening_hours,
+        website: tags.website ?? tags['contact:website'],
+        phone: tags.phone ?? tags['contact:phone'],
+      }),
+    );
+  }
+  return bars;
+}
+
+/** Overpass API: tagged shisha places. Both public servers are asked at once; the first answer wins. */
+function searchOverpass(origin: Origin, radiusKm: number): Promise<BarCandidate[]> {
+  const query = overpassQuery(origin, radiusKm);
+  return Promise.any(OVERPASS_ENDPOINTS.map((endpoint) => queryOverpassEndpoint(endpoint, query, origin)));
+}
+
+type NominatimPlace = {
+  osm_type: 'node' | 'way' | 'relation';
+  osm_id: number;
+  lat: string;
+  lon: string;
+  name?: string;
+  category?: string;
+  type?: string;
+  address?: Record<string, string>;
+  extratags?: Record<string, string> | null;
+};
+
+const VENUE_TYPES = new Set(['bar', 'pub', 'cafe', 'restaurant', 'nightclub', 'hookah_lounge', 'fast_food']);
+
+/** Nominatim name search ("Shisha" in the name) – same OpenStreetMap data, independent servers. */
+async function searchNominatim(origin: Origin, radiusKm: number): Promise<BarCandidate[]> {
+  const dLat = radiusKm / 111;
+  const dLng = radiusKm / (111 * Math.cos((origin.lat * Math.PI) / 180));
+  const viewbox = [origin.lng - dLng, origin.lat + dLat, origin.lng + dLng, origin.lat - dLat].join(',');
+  const bars: BarCandidate[] = [];
+  for (const term of ['shisha', 'hookah']) {
+    const url =
+      'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=50&bounded=1&addressdetails=1&extratags=1' +
+      `&accept-language=de&viewbox=${viewbox}&q=${term}`;
+    const response = await fetchWithTimeout(url, { headers: IDENTIFY }, 15000);
+    if (!response.ok) throw new Error(`Nominatim ${response.status}`);
+    for (const place of (await response.json()) as NominatimPlace[]) {
+      if (!place.name || place.category !== 'amenity' || !VENUE_TYPES.has(place.type ?? '')) continue;
+      const lat = parseFloat(place.lat);
+      const lng = parseFloat(place.lon);
+      if (distanceKm(origin, { lat, lng }) > radiusKm) continue;
+      const a = place.address ?? {};
+      const street = [a.road, a.house_number].filter(Boolean).join(' ');
+      const city = [a.postcode, a.city ?? a.town ?? a.village].filter(Boolean).join(' ');
+      bars.push(
+        toCandidate(origin, `osm:${place.osm_type}/${place.osm_id}`, place.name, lat, lng, {
+          address: [street, city].filter(Boolean).join(', ') || null,
+          opening_hours: place.extratags?.opening_hours,
+          website: place.extratags?.website ?? place.extratags?.['contact:website'],
+          phone: place.extratags?.phone ?? place.extratags?.['contact:phone'],
+        }),
       );
-      if (!response.ok) throw new Error(`Overpass ${response.status}`);
-      const data = (await response.json()) as { elements: OverpassElement[] };
-      const bars: BarCandidate[] = [];
-      for (const el of data.elements) {
-        const lat = el.lat ?? el.center?.lat;
-        const lng = el.lon ?? el.center?.lon;
-        const tags = el.tags ?? {};
-        if (lat == null || lng == null || !tags.name) continue;
-        const externalId = `osm:${el.type}/${el.id}`;
-        bars.push({
-          key: externalId,
-          external_id: externalId,
-          name: tags.name,
-          address: addressFromTags(tags),
-          lat,
-          lng,
-          opening_hours: tags.opening_hours ?? null,
-          website: tags.website ?? tags['contact:website'] ?? null,
-          phone: tags.phone ?? tags['contact:phone'] ?? null,
-          source: 'osm',
-          distanceKm: distanceKm(origin, { lat, lng }),
-        });
-      }
-      return bars.sort((a, b) => (a.distanceKm ?? 0) - (b.distanceKm ?? 0));
-    } catch (error) {
-      lastError = error;
     }
   }
-  throw lastError ?? new Error('Keine Datenquelle erreichbar');
+  return bars;
+}
+
+/**
+ * Shisha bars from OpenStreetMap around a point. Asks Overpass (tags) and Nominatim (names)
+ * in parallel, so one overloaded service does not leave the list empty.
+ * Throws only if neither service answers.
+ */
+export async function searchOsmBars(origin: Origin, radiusKm: number): Promise<BarCandidate[]> {
+  const [overpass, nominatim] = await Promise.allSettled([
+    searchOverpass(origin, radiusKm),
+    searchNominatim(origin, radiusKm),
+  ]);
+  if (overpass.status === 'rejected' && nominatim.status === 'rejected') throw overpass.reason;
+  const merged = new Map<string, BarCandidate>();
+  // Overpass first: it carries the richer tags (opening hours etc.).
+  for (const result of [overpass, nominatim]) {
+    if (result.status !== 'fulfilled') continue;
+    for (const bar of result.value) if (!merged.has(bar.key)) merged.set(bar.key, bar);
+  }
+  return [...merged.values()].sort((a, b) => (a.distanceKm ?? 0) - (b.distanceKm ?? 0));
 }
 
 /** Turns a typed place ("Zürich HB", "8004") into coordinates. */
