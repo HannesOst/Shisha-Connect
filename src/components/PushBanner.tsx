@@ -1,9 +1,10 @@
+import { Ionicons } from '@expo/vector-icons';
 import * as Linking from 'expo-linking';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Text } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { getPushPermission, registerForPush, type PushPermission } from '@/lib/push';
-import { font } from '@/lib/theme';
+import { colors, font, spacing } from '@/lib/theme';
 import { Button, Notice } from './ui';
 
 /** Explains why push is useful and asks for permission; points to the settings if it was denied. */
@@ -28,6 +29,21 @@ export function PushBanner() {
     );
   }
 
+  if (permission === 'install') {
+    return <InstallHint />;
+  }
+
+  if (permission === 'unsupported') {
+    return (
+      <Notice tone="warning" icon="notifications-off">
+        <Text style={font.body}>
+          Dieser Browser kann keine Push-Nachrichten empfangen. Einladungen findest du trotzdem in deiner
+          Mitteilungsübersicht (Glocke oben rechts).
+        </Text>
+      </Notice>
+    );
+  }
+
   if (permission === 'denied') {
     return (
       <Notice tone="warning" icon="notifications-off">
@@ -35,7 +51,14 @@ export function PushBanner() {
           Benachrichtigungen sind ausgeschaltet. Du verpasst Einladungen, solange die App geschlossen ist – sie landen
           aber weiterhin in deiner Mitteilungsübersicht (Glocke oben rechts).
         </Text>
-        <Button title="Einstellungen öffnen" icon="settings-outline" variant="secondary" small onPress={() => Linking.openSettings()} />
+        {Platform.OS === 'web' ? (
+          <Text style={font.small}>
+            iPhone: Einstellungen → Mitteilungen → Shisha Connect → Mitteilungen erlauben. Im Browser am Computer: in den
+            Website-Einstellungen Benachrichtigungen erlauben.
+          </Text>
+        ) : (
+          <Button title="Einstellungen öffnen" icon="settings-outline" variant="secondary" small onPress={() => Linking.openSettings()} />
+        )}
       </Notice>
     );
   }
@@ -58,6 +81,28 @@ export function PushBanner() {
           setProblem(result.ok || result.reason === 'denied' ? null : result.message);
         }}
       />
+    </Notice>
+  );
+}
+
+/** iPhone Safari: Web Push only works for apps added to the home screen. */
+export function InstallHint() {
+  const steps: { icon: React.ComponentProps<typeof Ionicons>['name']; text: string }[] = [
+    { icon: 'share-outline', text: 'Unten in Safari auf „Teilen“ tippen' },
+    { icon: 'add-circle-outline', text: '„Zum Home-Bildschirm“ wählen und „Hinzufügen“' },
+    { icon: 'apps-outline', text: 'Shisha Connect über das neue Symbol öffnen' },
+  ];
+  return (
+    <Notice icon="phone-portrait-outline">
+      <Text style={[font.body, { fontWeight: '600' }]}>Als App installieren, um Push-Nachrichten zu bekommen</Text>
+      {steps.map((step, i) => (
+        <View key={step.text} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+          <Text style={[font.small, { color: colors.accent, fontWeight: '700', width: 14 }]}>{i + 1}</Text>
+          <Ionicons name={step.icon} size={18} color={colors.text} />
+          <Text style={[font.small, { color: colors.text, flex: 1 }]}>{step.text}</Text>
+        </View>
+      ))}
+      <Text style={font.small}>Danach meldest du dich dort an und erlaubst die Mitteilungen.</Text>
     </Notice>
   );
 }

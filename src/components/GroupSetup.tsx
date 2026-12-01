@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useState } from 'react';
-import { Alert, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
+import { Alert } from '@/lib/alert';
 import { createGroup, joinGroup } from '@/lib/api';
 import { colors, font, spacing } from '@/lib/theme';
 import type { Group } from '@/lib/types';

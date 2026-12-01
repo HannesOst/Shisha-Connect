@@ -2,11 +2,12 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Linking from 'expo-linking';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SourceBadge } from '@/components/BarRow';
 import { RSVP_META, RsvpButtons } from '@/components/RsvpButtons';
 import { Avatar, Badge, Button, Card, EmptyState, Notice, Screen, SectionTitle } from '@/components/ui';
 import { useRealtime } from '@/hooks/useRealtime';
+import { Alert } from '@/lib/alert';
 import {
   cancelMeetup,
   confirmOption,
@@ -339,17 +340,17 @@ const styles = StyleSheet.create({
   infoRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start' },
   message: { fontStyle: 'italic', color: colors.textMuted },
   option: {
-    borderWidth: 2,
+    borderWidth: 1.5,
     borderColor: colors.border,
     borderRadius: radius.lg,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.glass,
     padding: spacing.md,
     gap: spacing.sm,
   },
   optionMain: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   voteCount: { color: colors.text, fontSize: 24, fontWeight: '800' },
   voters: { flexDirection: 'row', gap: 4, marginTop: 4, flexWrap: 'wrap' },
-  group: { backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm },
+  group: { backgroundColor: colors.glass, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, padding: spacing.lg, gap: spacing.sm },
   groupHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   person: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingLeft: spacing.xs },
 });

@@ -1,6 +1,7 @@
-// Shared helpers for the edge functions: Supabase admin client, German date texts
-// and delivery through the Expo Push Service (which forwards to APNs / FCM).
+// Shared helpers for the edge functions: Supabase admin client, German date texts and push delivery
+// through the Expo Push Service (native app → APNs / FCM) and Web Push (web app / PWA, incl. iPhone home screen).
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
+import webpush from 'npm:web-push@3.6.7';
 
 export const TIMEZONE = Deno.env.get('APP_TIMEZONE') ?? 'Europe/Zurich';
 
@@ -12,11 +13,73 @@ export function adminClient(): SupabaseClient {
   });
 }
 
+// The web app calls the functions from the browser, so responses need CORS headers.
+export const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
 export function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
   });
+}
+
+export function preflight(): Response {
+  return new Response('ok', { headers: CORS_HEADERS });
+}
+
+type VapidKeys = { publicKey: string; privateKey: string };
+let vapidCache: VapidKeys | null = null;
+
+/** VAPID keys for Web Push: generated once on first use and kept in app_config. */
+export async function getVapidKeys(admin: SupabaseClient): Promise<VapidKeys> {
+  if (vapidCache) return vapidCache;
+  const read = async () => {
+    const { data, error } = await admin
+      .from('app_config')
+      .select('key, value')
+      .in('key', ['vapid_public_key', 'vapid_private_key']);
+    if (error) throw error;
+    const map = new Map((data ?? []).map((row) => [row.key as string, row.value as string]));
+    const publicKey = map.get('vapid_public_key');
+    const privateKey = map.get('vapid_private_key');
+    return publicKey && privateKey ? { publicKey, privateKey } : null;
+  };
+  let keys = await read();
+  if (!keys) {
+    const generated = webpush.generateVAPIDKeys();
+    // ignoreDuplicates: if two calls race, the first stored pair wins and both read it back.
+    await admin.from('app_config').upsert(
+      [
+        { key: 'vapid_public_key', value: generated.publicKey },
+        { key: 'vapid_private_key', value: generated.privateKey },
+      ],
+      { onConflict: 'key', ignoreDuplicates: true },
+    );
+    keys = await read();
+  }
+  if (!keys) throw new Error('VAPID keys could not be stored');
+  vapidCache = keys;
+  return keys;
+}
+
+let scheduleEnsured = false;
+
+/** Makes sure the reminder job exists (pg_cron); harmless if it already does. */
+export async function ensureReminderSchedule(admin: SupabaseClient): Promise<void> {
+  if (scheduleEnsured) return;
+  const { data, error } = await admin.rpc('ensure_reminder_schedule', {
+    p_project_url: Deno.env.get('SUPABASE_URL'),
+  });
+  if (error) {
+    console.warn('Reminder schedule not set up', error.message);
+    return;
+  }
+  if (data === false) console.warn('pg_cron / pg_net not enabled – reminders are off');
+  scheduleEnsured = true;
 }
 
 function dayKey(date: Date): string {
@@ -84,43 +147,51 @@ export async function sendPush(admin: SupabaseClient, messages: PushMessage[]): 
 
   const { data: tokens, error: tokenError } = await admin
     .from('push_tokens')
-    .select('token, user_id')
+    .select('token, user_id, platform')
     .in('user_id', [...enabled]);
   if (tokenError) throw tokenError;
 
-  const outgoing: { token: string; payload: Record<string, unknown> }[] = [];
+  const expoOutgoing: { token: string; payload: Record<string, unknown> }[] = [];
+  const webOutgoing: { token: string; payload: string }[] = [];
   for (const message of messages) {
     if (!enabled.has(message.userId)) continue;
+    const url = message.meetupId ? `/meetup/${message.meetupId}` : '/notifications';
     for (const t of tokens ?? []) {
       if (t.user_id !== message.userId) continue;
-      outgoing.push({
-        token: t.token,
-        payload: {
-          to: t.token,
-          title: message.title,
-          body: message.body,
-          sound: 'default',
-          priority: 'high',
-          channelId: 'meetups',
-          data: message.meetupId
-            ? { meetupId: message.meetupId, url: `/meetup/${message.meetupId}` }
-            : { url: '/notifications' },
-        },
-      });
+      if (t.platform === 'web') {
+        webOutgoing.push({
+          token: t.token,
+          payload: JSON.stringify({ title: message.title, body: message.body, url, tag: message.meetupId ?? 'shisha' }),
+        });
+      } else {
+        expoOutgoing.push({
+          token: t.token,
+          payload: {
+            to: t.token,
+            title: message.title,
+            body: message.body,
+            sound: 'default',
+            priority: 'high',
+            channelId: 'meetups',
+            data: message.meetupId ? { meetupId: message.meetupId, url } : { url },
+          },
+        });
+      }
     }
   }
 
+  let sent = 0;
+  const staleTokens: string[] = [];
+
+  // Native app (iOS / Android) via Expo.
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json',
   };
   const accessToken = Deno.env.get('EXPO_ACCESS_TOKEN');
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-
-  let sent = 0;
-  const staleTokens: string[] = [];
-  for (let i = 0; i < outgoing.length; i += 100) {
-    const chunk = outgoing.slice(i, i + 100);
+  for (let i = 0; i < expoOutgoing.length; i += 100) {
+    const chunk = expoOutgoing.slice(i, i + 100);
     const response = await fetch(EXPO_PUSH_URL, {
       method: 'POST',
       headers,
@@ -140,6 +211,32 @@ export async function sendPush(admin: SupabaseClient, messages: PushMessage[]): 
         if (ticket.details?.error === 'DeviceNotRegistered') staleTokens.push(chunk[index].token);
       }
     });
+  }
+
+  // Web app / PWA via Web Push (Apple, Google, Mozilla push services).
+  if (webOutgoing.length > 0) {
+    const vapid = await getVapidKeys(admin);
+    const subject = Deno.env.get('VAPID_SUBJECT') ?? 'mailto:noreply@shisha-connect.app';
+    const results = await Promise.all(
+      webOutgoing.map(async (item) => {
+        try {
+          const subscription = JSON.parse(item.token);
+          await webpush.sendNotification(subscription, item.payload, {
+            vapidDetails: { subject, publicKey: vapid.publicKey, privateKey: vapid.privateKey },
+            TTL: 6 * 60 * 60,
+            urgency: 'high',
+          });
+          return true;
+        } catch (error) {
+          const status = (error as { statusCode?: number }).statusCode;
+          console.error('Web push failed', status, (error as Error).message);
+          // 404/410: the browser unsubscribed or the app was removed from the home screen.
+          if (status === 404 || status === 410) staleTokens.push(item.token);
+          return false;
+        }
+      }),
+    );
+    sent += results.filter(Boolean).length;
   }
 
   if (staleTokens.length > 0) {

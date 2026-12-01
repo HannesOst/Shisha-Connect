@@ -1,35 +1,47 @@
 # Shisha Connect 🔥
 
-Mobile App für iPhone und Android, mit der eine private Freundesgruppe gemeinsame Besuche in Shisha-Bars organisiert:
+App für iPhone und Android, mit der eine private Freundesgruppe gemeinsame Besuche in Shisha-Bars organisiert:
 
 **App öffnen → Bar auswählen → Datum & Uhrzeit festlegen → Freunde benachrichtigen → Zusagen sehen.**
+
+Es gibt zwei Varianten aus demselben Code:
+
+| | **Web-App (empfohlen)** | Native App |
+|---|---|---|
+| Installation | Link in Safari öffnen → „Zum Home-Bildschirm“ | TestFlight (iPhone) bzw. APK (Android) |
+| Push-Nachrichten | Ja (Web Push, iPhone ab iOS 16.4 nach „Zum Home-Bildschirm“) | Ja (APNs / FCM) |
+| Kosten | 0 (Supabase + Vercel kostenlos) | Apple-Developer-Mitgliedschaft 99 USD/Jahr |
+| Einrichtung | nur im Browser, ca. 30 Minuten | Computer mit Terminal, ca. 2–3 Stunden |
+| Updates | automatisch bei jedem Push auf `main` | neuer Build + Upload |
 
 ## Technische Lösung
 
 | Teil | Technik | Warum |
 |---|---|---|
-| App (iOS + Android) | **Expo / React Native** (SDK 57, Expo Router, TypeScript) | Eine Codebasis, echte native App, echte Push-Nachrichten auf beiden Plattformen |
+| App | **Expo / React Native** (SDK 57, Expo Router, TypeScript), als Web-App (PWA) und als native App | Eine Codebasis für Browser, iPhone und Android |
 | Backend | **Supabase** (Postgres, Auth, Realtime, Storage, Edge Functions) | Anmeldung, gemeinsame Daten, Live-Updates ohne eigenen Server |
-| Push | **Expo Push Service** → APNs (Apple) / FCM (Google) | Zustellung auch bei geschlossener App |
+| Push | **Web Push** (VAPID, Service Worker) für die Web-App; **Expo Push Service** → APNs / FCM für die native App | Zustellung auch bei geschlossener App |
+| Hosting Web-App | **Vercel** (oder jeder andere Static-Host mit HTTPS) | Kostenlos, HTTPS (Pflicht für Push), automatische Updates aus GitHub |
 | Bars & Karte | **OpenStreetMap** (Overpass-API für Bars, Nominatim für Ortssuche, Leaflet-Karte) | Echte Standortdaten, ohne API-Schlüssel und kostenlos |
-
-Bewusst **keine PWA**: Auf dem iPhone funktionieren Web-Push-Nachrichten nur, wenn die Seite zum Home-Bildschirm hinzugefügt wurde (ab iOS 16.4), und sie sind weniger zuverlässig. Als native App kommen Einladungen wie bei WhatsApp an.
 
 ### So hängt alles zusammen
 
 ```
- App (iPhone/Android)                Supabase                              Apple / Google
- ───────────────────                 ────────                              ──────────────
+ App (Web / iPhone / Android)        Supabase                              Push-Dienste
+ ───────────────────────────         ────────                              ────────────
  Treffen erstellen  ── RPC ──▶  create_meetup() (Postgres, RLS)
-                    ── POST ─▶  Edge Function "notify" ──▶ Expo Push API ──▶ APNs / FCM ──▶ Handys
+                    ── POST ─▶  Edge Function "notify" ──▶ Web Push ─────────▶ Apple / Google / Mozilla ──▶ Handys
+                                   │                    └─▶ Expo Push API ──▶ APNs / FCM ─────────────────▶ Handys
                                    └─ schreibt Mitteilungen in die In-App-Übersicht
  Zusage / Stimme    ── upsert ─▶ rsvps / option_votes ── Realtime ──▶ alle offenen Apps aktualisieren sich
  pg_cron (alle 5 Min.) ───────▶  Edge Function "send-reminders" ──▶ Erinnerung 1 Std. vorher
 ```
 
+Push-Schlüssel (VAPID) und der Erinnerungs-Zeitplan richten sich beim ersten Aufruf der Funktionen **automatisch** ein – es müssen keine Schlüssel erzeugt oder SQL-Befehle angepasst werden.
+
 ## Funktionen
 
-- **Private Gruppe:** Registrierung mit E-Mail, Profil mit Name und optionalem Foto. Beitritt per 6-stelligem Gruppencode oder Einladungslink (`shishaconnect://join/CODE`). Treffen, Teilnehmende und Bars sind per Row Level Security nur für Gruppenmitglieder sichtbar. Mehrere Gruppen pro Person möglich.
+- **Private Gruppe:** Registrierung mit E-Mail, Profil mit Name und optionalem Foto. Beitritt per 6-stelligem Gruppencode oder Einladungslink (Web-App: `https://<deine-adresse>/join/CODE`, native App: `shishaconnect://join/CODE`). Treffen, Teilnehmende und Bars sind per Row Level Security nur für Gruppenmitglieder sichtbar. Mehrere Gruppen pro Person möglich.
 - **Bars in der Nähe:** Liste und Karte, Standort (freiwillig) oder manuell eingegebener Ort, einstellbarer Radius (1–25 km), Name, Adresse, Entfernung, Öffnungszeiten (falls in OpenStreetMap vorhanden), Navigation (Apple Karten / Google Maps), Favoriten, fehlende Bars für die Gruppe ergänzen. **Beispieldaten** erscheinen nur, wenn OpenStreetMap nicht erreichbar ist, und sind deutlich als „BEISPIELDATEN“ markiert.
 - **Treffen erstellen** in 3 Schritten: Bar → Zeit („Jetzt“, „Heute Abend“, „Datum und Uhrzeit wählen“) → optionale Nachricht. Alternativ **Abstimmung** mit bis zu 3 Bars × 4 Uhrzeiten; der Ersteller legt danach die finale Option fest.
 - **Push-Nachrichten**, z. B. „Hannes lädt ein: Heute um 20:00 Uhr in der Lounge Sieben. Bist du dabei?“. Antippen öffnet direkt das Treffen. Auch bei Änderungen, Entscheidung einer Abstimmung, Absage und optional 1 Stunde vor Beginn. Steuerbar im Profil, inkl. „Test-Push an mich senden“.
@@ -53,14 +65,63 @@ src/lib/                 API, Push, Bar-Suche (OpenStreetMap), Formatierung, Des
 src/providers/           Anmeldung, Gruppen, Bar-Suche (React Context)
 supabase/migrations/     Datenbankschema inkl. Sicherheitsregeln (RLS) und Funktionen
 supabase/functions/      Edge Functions: notify (Push bei Treffen), send-reminders (Erinnerungen)
-supabase/cron.sql        Zeitplan für Erinnerungen
+public/                  Web-App: Service Worker (sw.js), Manifest, App-Symbole
+scripts/pwa-postbuild.mjs  Macht den Web-Build installierbar (Manifest, iPhone-Tags)
+.github/workflows/       GitHub Action „Deploy Supabase“ (Datenbank + Funktionen)
+vercel.json              Hosting-Konfiguration der Web-App
 ```
 
 ---
 
-## Einrichtung (einmalig, ca. 45–60 Minuten)
+## Einrichtung der Web-App (empfohlen, nur im Browser, ca. 30 Minuten)
 
-Du brauchst: einen Computer mit [Node.js 22+](https://nodejs.org), ein kostenloses [Supabase](https://supabase.com)-Konto, ein kostenloses [Expo](https://expo.dev)-Konto, ein kostenloses [Firebase](https://console.firebase.google.com)-Konto (für Android-Push) und für iPhones eine **Apple-Developer-Mitgliedschaft** (99 USD/Jahr; ohne sie lassen sich auf iPhones keine Apps mit Push installieren).
+Du brauchst nur einen Browser (am besten am Computer) und drei kostenlose Konten: [GitHub](https://github.com) (hast du schon), [Supabase](https://supabase.com) und [Vercel](https://vercel.com).
+
+### Schritt 1 – Supabase-Projekt anlegen
+1. Auf supabase.com registrieren → **New project**. Name: `shisha-connect`, Region: **Frankfurt** (oder Zürich, falls angeboten). Das **Datenbank-Passwort notieren**.
+2. *Authentication → Sign In / Providers → Email*: aktiviert lassen und **„Confirm email“ ausschalten** (man ist dann direkt nach der Registrierung angemeldet).
+3. *Project Settings → API* (bzw. *API Keys*) offen lassen – du brauchst gleich die **Project URL** (`https://<PROJECT_REF>.supabase.co`) und den **anon key** (bzw. „publishable key“). `<PROJECT_REF>` ist der Teil vor `.supabase.co`.
+4. Einen Zugangsschlüssel für GitHub erstellen: oben rechts auf dein Profil → *Account preferences* → **Access Tokens** → *Generate new token* (Name z. B. `github`). Den Token kopieren.
+
+### Schritt 2 – Datenbank und Funktionen automatisch einrichten (GitHub)
+1. Im GitHub-Repository: **Settings → Secrets and variables → Actions**.
+2. Reiter **Secrets** → *New repository secret*, zweimal:
+   - `SUPABASE_ACCESS_TOKEN` = Token aus Schritt 1.4
+   - `SUPABASE_DB_PASSWORD` = Datenbank-Passwort aus Schritt 1.1
+3. Reiter **Variables** → *New repository variable*: `SUPABASE_PROJECT_REF` = dein `<PROJECT_REF>`.
+4. Reiter **Actions** (oben im Repository) → links **Deploy Supabase** → **Run workflow** → *Run workflow*. Nach ca. 1–2 Minuten erscheint ein grüner Haken. Bei rotem Kreuz: anklicken, die Meldung zeigt, was fehlt.
+
+Ab jetzt läuft das automatisch bei jeder Änderung an `supabase/` auf `main`.
+
+### Schritt 3 – Web-App veröffentlichen (Vercel)
+1. Auf vercel.com **mit GitHub anmelden** → *Add New… → Project* → das Repository **Shisha-Connect** importieren.
+2. Bei *Environment Variables* zwei Einträge hinzufügen:
+   - `EXPO_PUBLIC_SUPABASE_URL` = Project URL aus Schritt 1.3
+   - `EXPO_PUBLIC_SUPABASE_ANON_KEY` = anon/publishable key aus Schritt 1.3
+3. **Deploy** klicken. Build-Befehl und Ordner liest Vercel aus `vercel.json`. Nach 2–4 Minuten bekommst du eine Adresse wie `https://shisha-connect-xyz.vercel.app`.
+4. Optional: in Supabase unter *Authentication → URL Configuration* die **Site URL** auf diese Adresse setzen.
+
+Jede Änderung auf `main` wird ab jetzt automatisch neu veröffentlicht.
+
+### Schritt 4 – Auf dem iPhone installieren
+1. Die Vercel-Adresse in **Safari** öffnen (nicht in Chrome oder in der WhatsApp-Vorschau).
+2. Unten auf **Teilen** tippen → **„Zum Home-Bildschirm“** → *Hinzufügen*.
+3. Shisha Connect **über das neue Symbol** öffnen, registrieren, Gruppe gründen.
+4. Auf der Startseite **„Benachrichtigungen erlauben“** tippen → *Erlauben*.
+5. *Profil → Test-Push an mich senden*, App schliessen – die Nachricht sollte nach wenigen Sekunden erscheinen.
+
+> Push-Nachrichten gibt es auf dem iPhone **nur** in der vom Home-Bildschirm geöffneten App (ab iOS 16.4). In Safari selbst zeigt die App deshalb eine Installationsanleitung. Safari und die Home-Bildschirm-App haben getrennte Anmeldungen.
+
+### Schritt 5 – Freunde einladen
+*Gruppe → Freunde einladen* schickt einen Link wie `https://…/join/K7M2QX` samt Gruppencode. Wer ihn in Safari öffnet, sieht den Code und die Installationsanleitung; nach dem Installieren gibt er den Code in der App ein.
+
+**Fehlersuche:** Supabase-Dashboard → *Edge Functions → notify → Logs*. Kommen keine Erinnerungen: *Database → Extensions* → `pg_cron` und `pg_net` aktivieren, danach einmal einen Test-Push senden (das richtet den Zeitplan ein).
+
+---
+
+## Einrichtung der nativen App (optional, mit Apple-Developer-Konto)
+
+Du brauchst: einen Computer mit [Node.js 22+](https://nodejs.org), ein kostenloses [Expo](https://expo.dev)-Konto, für iPhones eine **Apple-Developer-Mitgliedschaft** (99 USD/Jahr) und für Android ein kostenloses [Firebase](https://console.firebase.google.com)-Konto. Das Backend ist dasselbe wie bei der Web-App (Schritt 1 und 2 oben).
 
 ```bash
 git clone <dieses Repository> && cd Shisha-Connect
@@ -69,25 +130,15 @@ npm install
 
 ### 1. Supabase (Backend)
 
-1. Auf supabase.com ein neues Projekt anlegen (Region z. B. Frankfurt oder Zürich).
-2. Datenbank-Schema einspielen, **entweder**
-   - im Dashboard unter *SQL Editor* den Inhalt von `supabase/migrations/20261014000000_init.sql` einfügen und ausführen, **oder**
-   - per CLI: `npx supabase login`, `npx supabase link --project-ref <PROJECT_REF>`, `npx supabase db push`.
-3. *Authentication → Sign In / Providers → Email*: aktiviert lassen und **„Confirm email“ ausschalten**. Dann ist man direkt nach der Registrierung angemeldet, ohne Bestätigungs-E-Mail. (Die App unterstützt auch den Modus mit Bestätigung, falls du das später änderst.)
-4. `.env` anlegen (Werte unter *Project Settings → API*):
-   ```bash
-   cp .env.example .env
-   # EXPO_PUBLIC_SUPABASE_URL=https://<PROJECT_REF>.supabase.co
-   # EXPO_PUBLIC_SUPABASE_ANON_KEY=<anon- bzw. publishable-Key>
-   ```
-5. Edge Functions deployen und Secrets setzen:
-   ```bash
-   npx supabase functions deploy notify
-   npx supabase functions deploy send-reminders
-   npx supabase secrets set CRON_SECRET=<langes-zufälliges-passwort> APP_TIMEZONE=Europe/Zurich
-   ```
-   Optional für mehr Sicherheit: In expo.dev unter *Account → Access Tokens* einen Token erstellen, in den Projekt-Einstellungen „Enhanced Security for Push Notifications“ aktivieren und `npx supabase secrets set EXPO_ACCESS_TOKEN=<token>` setzen.
-6. Erinnerungen aktivieren: `supabase/cron.sql` öffnen, `<PROJECT_REF>` und `<CRON_SECRET>` ersetzen und im *SQL Editor* ausführen. Ab dann läuft alle 5 Minuten die Erinnerungs-Funktion.
+Wie Web-App Schritt 1 und 2. Ohne GitHub Action geht es auch per Terminal (Supabase CLI 3.x):
+```bash
+export SUPABASE_ACCESS_TOKEN=<token>
+npx supabase@3.4.0 db push --remote=<PROJECT_REF> --password <DB-PASSWORT>
+npx supabase@3.4.0 functions deploy notify send-reminders --remote=<PROJECT_REF> --use-api --no-verify-jwt
+```
+Danach `.env` anlegen (`cp .env.example .env`) und Project URL sowie anon key eintragen.
+
+Optional für mehr Sicherheit: In expo.dev unter *Account → Access Tokens* einen Token erstellen, in den Projekt-Einstellungen „Enhanced Security for Push Notifications“ aktivieren und im Supabase-Dashboard unter *Edge Functions → Secrets* `EXPO_ACCESS_TOKEN` setzen.
 
 ### 2. Expo / EAS (App-Build)
 
@@ -95,7 +146,7 @@ npm install
 npx eas-cli@latest login
 npx eas-cli@latest init          # legt das Expo-Projekt an und gibt die projectId aus
 ```
-Die angezeigte `projectId` in `.env` als `EAS_PROJECT_ID=` eintragen (oder in `app.json` unter `extra.eas.projectId`). Ohne sie kann die App keinen Push-Token abrufen.
+Die angezeigte `projectId` in `app.json` unter `extra.eas.projectId` eintragen (die `.env` wird nicht mit in den Cloud-Build hochgeladen). Ohne sie kann die App keinen Push-Token abrufen.
 
 Die Supabase-Werte müssen auch beim Cloud-Build bekannt sein:
 ```bash
@@ -158,10 +209,15 @@ npx eas-cli@latest env:create --name EXPO_PUBLIC_SUPABASE_ANON_KEY --value <KEY>
 npm run typecheck     # TypeScript
 npm run lint          # ESLint (Expo-Konfiguration)
 npx expo start        # Dev-Server (mit installiertem Development-Build)
+npx expo start --web  # Web-App lokal im Browser
+npm run build:web     # Web-App bauen (Ordner dist/), wie auf Vercel
 ```
+
+Lokal braucht die Web-App die `.env` mit den Supabase-Werten. Web Push funktioniert nur über HTTPS (oder `localhost`).
 
 ## Bekannte Grenzen / mögliche nächste Schritte
 
-- Einladungslinks verwenden das App-Schema `shishaconnect://`. Manche Messenger machen solche Links nicht anklickbar – der Gruppencode steht deshalb immer mit in der Einladung. Für klickbare `https://`-Links bräuchte es eine eigene Domain (Universal Links / App Links).
+- Native App: Einladungslinks verwenden das App-Schema `shishaconnect://`, das manche Messenger nicht anklickbar machen – der Gruppencode steht deshalb immer mit in der Einladung. (In der Web-App sind es normale `https://`-Links.)
+- Web-App auf dem iPhone: Push nur nach „Zum Home-Bildschirm“ (iOS 16.4+); Standortfreigabe fragt Safari ggf. bei jedem Start neu.
 - Anmeldung aktuell per E-Mail und Passwort; „Mit Apple/Google anmelden“ lässt sich in Supabase ergänzen.
-- App-Icon und Splash-Screen sind noch die Expo-Platzhalter (`assets/`).
+- Native App: App-Icon und Splash-Screen sind noch die Expo-Platzhalter (`assets/`); die Web-App hat bereits ein eigenes Symbol (`public/icons/`).

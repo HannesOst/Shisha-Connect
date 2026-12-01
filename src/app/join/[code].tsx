@@ -3,13 +3,15 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Text } from 'react-native';
 import { PENDING_INVITE_KEY } from '@/components/GroupSetup';
+import { InstallHint } from '@/components/PushBanner';
 import { Button, Screen } from '@/components/ui';
 import { joinGroup } from '@/lib/api';
+import { needsHomeScreenInstall } from '@/lib/push';
 import { colors, font } from '@/lib/theme';
 import { useAuth } from '@/providers/AuthProvider';
 import { useGroups } from '@/providers/GroupsProvider';
 
-/** Target of invite links: shishaconnect://join/K7M2QX */
+/** Target of invite links: shishaconnect://join/K7M2QX (app) or https://<web app>/join/K7M2QX */
 export default function JoinScreen() {
   const { code } = useLocalSearchParams<{ code: string }>();
   const { session } = useAuth();
@@ -34,7 +36,17 @@ export default function JoinScreen() {
   return (
     <Screen edges={[]} contentStyle={{ alignItems: 'stretch' }}>
       {state.status === 'working' && <ActivityIndicator color={colors.accent} size="large" />}
-      {state.status === 'login' && (
+      {state.status === 'login' && needsHomeScreenInstall() && (
+        <>
+          <Text style={font.h2}>Du wurdest eingeladen!</Text>
+          <Text style={font.body}>Dein Gruppencode – merk ihn dir, du gibst ihn gleich in der App ein:</Text>
+          <Text selectable style={{ color: colors.accent, fontSize: 36, fontWeight: '900', letterSpacing: 8, textAlign: 'center' }}>
+            {String(code ?? '').toUpperCase()}
+          </Text>
+          <InstallHint />
+        </>
+      )}
+      {state.status === 'login' && !needsHomeScreenInstall() && (
         <>
           <Text style={font.h2}>Du wurdest eingeladen!</Text>
           <Text style={font.body}>Melde dich an oder erstelle ein Konto – der Gruppencode {code} ist schon vorausgefüllt.</Text>

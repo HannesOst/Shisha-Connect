@@ -3,8 +3,9 @@ import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert, Share, StyleSheet, Text, View } from 'react-native';
+import { Platform, Share, StyleSheet, Text, View } from 'react-native';
 import { Avatar, Badge, Button, Card, Chip, Screen, SectionTitle } from '@/components/ui';
+import { Alert } from '@/lib/alert';
 import { fetchGroupMembers, leaveGroup, regenerateInviteCode } from '@/lib/api';
 import { colors, font, spacing } from '@/lib/theme';
 import type { GroupMember } from '@/lib/types';
@@ -28,13 +29,19 @@ export default function GroupScreen() {
   const isAdmin = members.some((m) => m.profile.id === userId && m.role === 'admin');
   const inviteLink = Linking.createURL(`/join/${activeGroup.invite_code}`);
 
-  const share = () =>
-    Share.share({
-      message:
-        `Komm in unsere Shisha-Gruppe „${activeGroup.name}“ bei Shisha Connect!\n\n` +
-        `Gruppencode: ${activeGroup.invite_code}\n` +
-        `Direkt öffnen (App installiert): ${inviteLink}`,
-    });
+  const share = async () => {
+    const message =
+      `Komm in unsere Shisha-Gruppe „${activeGroup.name}“ bei Shisha Connect!\n\n` +
+      `Gruppencode: ${activeGroup.invite_code}\n` +
+      (Platform.OS === 'web' ? `Hier öffnen: ${inviteLink}` : `Direkt öffnen (App installiert): ${inviteLink}`);
+    try {
+      await Share.share({ message });
+    } catch {
+      // Browsers without a share sheet: copy the invitation instead.
+      await Clipboard.setStringAsync(message);
+      Alert.alert('Einladung kopiert', 'Füge sie in WhatsApp oder einer anderen App ein.');
+    }
+  };
 
   const renew = () =>
     Alert.alert('Neuen Code erzeugen?', 'Der alte Code und Link funktionieren danach nicht mehr.', [
@@ -88,7 +95,7 @@ export default function GroupScreen() {
         <Button title="Freunde einladen" icon="share-social" onPress={share} />
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           <Button
-            title="Code kopieren"
+            title="Kopieren"
             icon="copy-outline"
             variant="secondary"
             small
@@ -98,7 +105,7 @@ export default function GroupScreen() {
               Alert.alert('Kopiert', 'Der Gruppencode ist in der Zwischenablage.');
             }}
           />
-          {isAdmin && <Button title="Code erneuern" icon="refresh" variant="secondary" small style={{ flex: 1 }} onPress={renew} />}
+          {isAdmin && <Button title="Neuer Code" icon="refresh" variant="secondary" small style={{ flex: 1 }} onPress={renew} />}
         </View>
       </Card>
 

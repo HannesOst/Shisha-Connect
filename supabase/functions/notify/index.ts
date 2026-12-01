@@ -1,11 +1,21 @@
 // Called by the app right after the creator published, changed, decided or cancelled a meetup.
 // Writes an entry into every recipient's in-app inbox and sends a real push notification
 // to all of their devices (if notifications are enabled).
-import { adminClient, formatWhen, json, sendPush, type PushMessage } from '../_shared/push.ts';
+import {
+  adminClient,
+  ensureReminderSchedule,
+  formatWhen,
+  getVapidKeys,
+  json,
+  preflight,
+  sendPush,
+  type PushMessage,
+} from '../_shared/push.ts';
 
 type NotifyEvent = 'created' | 'updated' | 'confirmed' | 'cancelled';
 
 Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return preflight();
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
 
   const admin = adminClient();
@@ -14,7 +24,21 @@ Deno.serve(async (req) => {
   const { data: auth, error: authError } = await admin.auth.getUser(jwt);
   if (authError || !auth.user) return json({ error: 'Nicht angemeldet' }, 401);
 
-  const { meetupId, event, test } = (await req.json()) as { meetupId?: string; event?: NotifyEvent; test?: boolean };
+  const { meetupId, event, test, config } = (await req.json()) as {
+    meetupId?: string;
+    event?: NotifyEvent;
+    test?: boolean;
+    config?: boolean;
+  };
+
+  // First-run setup happens here, so nothing has to be configured by hand.
+  await ensureReminderSchedule(admin);
+
+  // The web app asks for the public Web Push key before subscribing.
+  if (config) {
+    const { publicKey } = await getVapidKeys(admin);
+    return json({ vapidPublicKey: publicKey });
+  }
 
   // "Test-Push an mich senden" in the profile: verifies the whole push chain for the caller's devices.
   if (test) {

@@ -1,10 +1,11 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Text, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 import { BarPicker } from '@/components/BarPicker';
 import { BarRow } from '@/components/BarRow';
 import { TimePicker } from '@/components/TimePicker';
 import { Button, Field, Screen, SectionTitle } from '@/components/ui';
+import { Alert } from '@/lib/alert';
 import { fetchMeetup, updateMeetup } from '@/lib/api';
 import { barKey } from '@/lib/bars';
 import { colors, font, spacing } from '@/lib/theme';
