@@ -44,3 +44,7 @@ yarn-error.*
 .env
 google-services.json
 GoogleService-Info.plist
+
+# local tooling
+supabase/.temp/
+deno.lock

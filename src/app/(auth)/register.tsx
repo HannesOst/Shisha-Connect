@@ -1,7 +1,8 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import { KeyboardAvoidingView, Platform } from 'react-native';
 import { Button, Field, Screen } from '@/components/ui';
+import { Alert } from '@/lib/alert';
 import { supabase } from '@/lib/supabase';
 import { Hero } from '@/components/Hero';
 

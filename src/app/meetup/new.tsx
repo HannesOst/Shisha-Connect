@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BarPicker } from '@/components/BarPicker';
 import { SourceBadge } from '@/components/BarRow';
 import { TimePicker } from '@/components/TimePicker';
 import { Button, Card, Chip, Field, Notice } from '@/components/ui';
+import { Alert } from '@/lib/alert';
 import { createMeetup } from '@/lib/api';
 import { formatWhen } from '@/lib/format';
 import { colors, font, radius, spacing } from '@/lib/theme';

@@ -7,6 +7,8 @@ import type { BarCandidate } from './types';
 export type Origin = { lat: number; lng: number; label: string };
 
 const USER_AGENT = 'ShishaConnect/1.0 (private group app)';
+// Browsers send their own User-Agent; setting it there would force a CORS preflight the APIs may reject.
+const IDENTIFY: Record<string, string> = Platform.OS === 'web' ? {} : { 'User-Agent': USER_AGENT };
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
@@ -67,7 +69,7 @@ out center tags 100;`;
         endpoint,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': USER_AGENT },
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...IDENTIFY },
           body: `data=${encodeURIComponent(query)}`,
         },
         20000,
@@ -106,7 +108,7 @@ out center tags 100;`;
 /** Turns a typed place ("Zürich HB", "8004") into coordinates. */
 export async function geocode(query: string): Promise<Origin | null> {
   const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=de&q=${encodeURIComponent(query)}`;
-  const response = await fetchWithTimeout(url, { headers: { 'User-Agent': USER_AGENT } }, 15000);
+  const response = await fetchWithTimeout(url, { headers: IDENTIFY }, 15000);
   if (!response.ok) throw new Error(`Ortssuche fehlgeschlagen (${response.status})`);
   const results = (await response.json()) as { lat: string; lon: string; display_name: string; name?: string }[];
   const first = results[0];

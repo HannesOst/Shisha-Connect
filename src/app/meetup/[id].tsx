@@ -2,11 +2,12 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Linking from 'expo-linking';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SourceBadge } from '@/components/BarRow';
 import { RSVP_META, RsvpButtons } from '@/components/RsvpButtons';
 import { Avatar, Badge, Button, Card, EmptyState, Notice, Screen, SectionTitle } from '@/components/ui';
 import { useRealtime } from '@/hooks/useRealtime';
+import { Alert } from '@/lib/alert';
 import {
   cancelMeetup,
   confirmOption,

@@ -1,7 +1,8 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Button, Chip, Field, Screen } from '@/components/ui';
+import { Alert } from '@/lib/alert';
 import { addManualBar } from '@/lib/api';
 import { geocode } from '@/lib/bars';
 import { font, spacing } from '@/lib/theme';

@@ -2,12 +2,22 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Linking from 'expo-linking';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { InstallHint } from '@/components/PushBanner';
 import { Avatar, Button, Card, Field, Screen, SectionTitle } from '@/components/ui';
+import { Alert } from '@/lib/alert';
 import { sendTestPush, updateProfile, uploadAvatar } from '@/lib/api';
 import { getPushPermission, registerForPush, type PushPermission } from '@/lib/push';
 import { colors, font, spacing } from '@/lib/theme';
 import { useAuth } from '@/providers/AuthProvider';
+
+const PERMISSION_LABEL: Record<PushPermission, string> = {
+  granted: 'erlaubt',
+  denied: 'blockiert',
+  undetermined: 'noch nicht gefragt',
+  install: 'erst nach „Zum Home-Bildschirm“',
+  unsupported: 'von diesem Browser nicht unterstützt',
+};
 
 export default function ProfileScreen() {
   const { session, profile, refreshProfile, signOut } = useAuth();
@@ -45,8 +55,12 @@ export default function ProfileScreen() {
         base64: true,
       });
       const asset = result.canceled ? null : result.assets[0];
-      if (!asset?.base64) return;
-      await uploadAvatar(asset.base64, asset.mimeType ?? 'image/jpeg');
+      // In the browser the picked image may only come back as a data URL.
+      const dataUrl = asset?.uri.startsWith('data:') ? asset.uri : null;
+      const base64 = asset?.base64 ?? dataUrl?.split(',')[1];
+      if (!asset || !base64) return;
+      const mimeType = asset.mimeType ?? dataUrl?.slice(5, dataUrl.indexOf(';')) ?? 'image/jpeg';
+      await uploadAvatar(base64, mimeType);
       await refreshProfile();
     });
 
@@ -110,13 +124,17 @@ export default function ProfileScreen() {
         <Text style={font.small}>
           Status auf diesem Gerät:{' '}
           <Text style={{ fontWeight: '700', color: permission === 'granted' ? colors.yes : colors.maybe }}>
-            {permission === 'granted' ? 'erlaubt' : permission === 'denied' ? 'blockiert' : 'noch nicht gefragt'}
+            {PERMISSION_LABEL[permission ?? 'undetermined']}
           </Text>
         </Text>
         {permission === 'undetermined' && <Button title="Benachrichtigungen erlauben" small loading={busy === 'push'} onPress={enablePush} />}
-        {permission === 'denied' && (
+        {permission === 'denied' && Platform.OS !== 'web' && (
           <Button title="In den Einstellungen erlauben" variant="secondary" small onPress={() => Linking.openSettings()} />
         )}
+        {permission === 'denied' && Platform.OS === 'web' && (
+          <Text style={font.small}>iPhone: Einstellungen → Mitteilungen → Shisha Connect → Mitteilungen erlauben.</Text>
+        )}
+        {permission === 'install' && <InstallHint />}
         {permission === 'granted' && (
           <Button
             title="Test-Push an mich senden"

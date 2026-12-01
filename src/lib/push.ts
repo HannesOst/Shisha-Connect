@@ -4,7 +4,10 @@ import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+import type { PushPermission, RegisterResult } from './push-types';
 import { supabase } from './supabase';
+
+export type { PushPermission, RegisterResult } from './push-types';
 
 const TOKEN_KEY = 'shisha.pushToken';
 
@@ -18,7 +21,10 @@ Notifications.setNotificationHandler({
   }),
 });
 
-export type PushPermission = 'granted' | 'denied' | 'undetermined';
+/** Only relevant for the web app (iPhone Safari before "Zum Home-Bildschirm"). */
+export function needsHomeScreenInstall(): boolean {
+  return false;
+}
 
 export async function ensureAndroidChannel(): Promise<void> {
   if (Platform.OS !== 'android') return;
@@ -26,7 +32,7 @@ export async function ensureAndroidChannel(): Promise<void> {
     name: 'Treffen & Erinnerungen',
     importance: Notifications.AndroidImportance.HIGH,
     vibrationPattern: [0, 250, 150, 250],
-    lightColor: '#FF8A3D',
+    lightColor: '#F2541B',
   });
 }
 
@@ -34,10 +40,6 @@ export async function getPushPermission(): Promise<PushPermission> {
   const { status } = await Notifications.getPermissionsAsync();
   return status as PushPermission;
 }
-
-export type RegisterResult =
-  | { ok: true; token: string }
-  | { ok: false; reason: 'denied' | 'simulator' | 'no-project-id' | 'error'; message: string };
 
 function projectId(): string | undefined {
   return Constants.expoConfig?.extra?.eas?.projectId || Constants.easConfig?.projectId || undefined;
@@ -48,9 +50,6 @@ function projectId(): string | undefined {
  * fetches the Expo push token and stores it for the signed in user.
  */
 export async function registerForPush(ask: boolean): Promise<RegisterResult> {
-  if (Platform.OS === 'web') {
-    return { ok: false, reason: 'simulator', message: 'Push-Nachrichten gibt es nur in der iPhone-/Android-App.' };
-  }
   try {
     await ensureAndroidChannel();
     let status = await getPushPermission();
